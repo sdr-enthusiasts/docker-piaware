@@ -98,11 +98,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1795795207,
-        "narHash": "sha256-RIMc9SZ3Vt/s/QYrKeQWUxEmAQDF1Kt63WKlAFZNs7g=",
+        "lastModified": 1795964224,
+        "narHash": "sha256-h0TZg5ucPgWHpolDcakFkMzMpIioUmcevNLjgyo/qso=",
         "owner": "FredSystems",
         "repo": "pre-commit-checks",
-        "rev": "d2f0800de684dd8adb6b66af421cf4113019dd05",
+        "rev": "0ad9741cee74d8481e80b5c299b10ccfb56226b3",
         "type": "github"
       },
       "original": {
