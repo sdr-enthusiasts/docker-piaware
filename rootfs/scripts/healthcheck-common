@@ -1,0 +1,35 @@
+# shellcheck shell=bash disable=SC2034
+
+# Sourced by /scripts/healthcheck.sh, the watchdog service (which keeps enough
+# of /var/log/piaware/current for the healthcheck) and 01-piaware (which logs
+# NO_MSG_TIMEOUT_WARNING once at startup).
+
+# Minutes without messages sent to FlightAware before the healthcheck reports
+# the container unhealthy. HEALTHCHECK_NO_MSG_TIMEOUT can only raise these, for
+# feeders that see no traffic overnight.
+NO_MSG_TIMEOUT_1090=60
+NO_MSG_TIMEOUT_978=120
+NO_MSG_TIMEOUT_MAX=1440
+NO_MSG_TIMEOUT_WARNING=""
+
+if [[ -n "$HEALTHCHECK_NO_MSG_TIMEOUT" ]]; then
+    if [[ ! "$HEALTHCHECK_NO_MSG_TIMEOUT" =~ ^[0-9]{1,9}$ ]]; then
+        NO_MSG_TIMEOUT_WARNING="HEALTHCHECK_NO_MSG_TIMEOUT=\"$HEALTHCHECK_NO_MSG_TIMEOUT\" is not a number of minutes, using the defaults"
+    else
+        # force base 10 so that a padded value such as 090 isn't read as octal
+        no_msg_timeout=$((10#$HEALTHCHECK_NO_MSG_TIMEOUT))
+        if ((no_msg_timeout > NO_MSG_TIMEOUT_MAX)); then
+            NO_MSG_TIMEOUT_WARNING="HEALTHCHECK_NO_MSG_TIMEOUT=$HEALTHCHECK_NO_MSG_TIMEOUT is above the maximum, using $NO_MSG_TIMEOUT_MAX minutes"
+            no_msg_timeout=$NO_MSG_TIMEOUT_MAX
+        elif ((no_msg_timeout < NO_MSG_TIMEOUT_1090)); then
+            NO_MSG_TIMEOUT_WARNING="HEALTHCHECK_NO_MSG_TIMEOUT=$HEALTHCHECK_NO_MSG_TIMEOUT is below the $NO_MSG_TIMEOUT_1090 minute minimum, using the defaults"
+        fi
+        if ((no_msg_timeout > NO_MSG_TIMEOUT_1090)); then
+            NO_MSG_TIMEOUT_1090=$no_msg_timeout
+        fi
+        if ((no_msg_timeout > NO_MSG_TIMEOUT_978)); then
+            NO_MSG_TIMEOUT_978=$no_msg_timeout
+        fi
+        unset no_msg_timeout
+    fi
+fi

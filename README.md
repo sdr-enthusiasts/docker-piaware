@@ -398,6 +398,7 @@ For an explanation of `piaware-config` variables, see [FlightAware PiAware Advan
 | `FEEDER_ID`          | Your FlightAware feeder ID (required)                                                                        |         |
 | `BINGMAPSAPIKEY`     | Optional. Bing Maps API Key. If set, it is configured in `dump1090`'s `config.js`.                           |         |
 | `VERBOSE_LOGGING`    | Optional. Set to `true` for more verbose logs.                                                               |         |
+| `HEALTHCHECK_NO_MSG_TIMEOUT` | Optional. Minutes without messages sent to FlightAware before the container is reported unhealthy, up to `1440`. Raise it if there is no air traffic over your receiver at night. It can't lower the defaults. | `60` for 1090MHz, `120` for 978MHz |
 
 ### Multilateration
 
