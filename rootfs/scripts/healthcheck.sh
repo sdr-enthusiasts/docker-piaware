@@ -106,8 +106,8 @@ if [[ -n "$UAT_RECEIVER_HOST" ]]; then
         EXITCODE=1
     fi
 elif [[ "$UAT_RECEIVER_TYPE" == "rtlsdr" ]]; then
-    # look for log messages from dump978-fa
-    FA_DUMP1090_MSGS_SENT_PAST_HOUR=$(check_logs_for_msgs_sent_to_fa dump978-fa 24)
+    # look for log messages from dump978 (dump978-fa once piaware has identified the process)
+    FA_DUMP978_MSGS_SENT_PAST_HOUR=$(check_logs_for_msgs_sent_to_fa dump978 24)
     if [[ "$FA_DUMP978_MSGS_SENT_PAST_HOUR" -gt 0 ]]; then
         echo "$FA_DUMP978_MSGS_SENT_PAST_HOUR dump978 messages sent in past 2 hours, OK."
     else
