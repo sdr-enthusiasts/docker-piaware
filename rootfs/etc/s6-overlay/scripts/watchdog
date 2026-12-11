@@ -2,6 +2,7 @@
 # shellcheck shell=bash disable=SC1091,2154
 
 source /scripts/common
+source /scripts/healthcheck-common
 
 # checking every 60 seconds
 IVAL=60
@@ -21,9 +22,18 @@ if (( $(date +%s) * 1000 > "$(grep -o -E -e '(expiry)" *: ([0-9]+)' /run/piaware
 fi
 
 
-# make sure /var/log/piaware/current doesn't grow too large
-if (( $(wc -l < /var/log/piaware/current) > 800 )); then
-    keep=$(tail -n400 /var/log/piaware/current)
+# make sure /var/log/piaware/current doesn't grow too large, while keeping the last
+# 400 lines and, before them, the summaries the healthcheck needs for its longest
+# no-message window, however much else piaware logs
+keep_lines=400
+keep_intervals=$(((NO_MSG_TIMEOUT_978 + 4) / 5))
+keep_summaries=$((keep_intervals * FA_SUMMARIES_PER_5MIN))
+log_lines=$(wc -l < /var/log/piaware/current)
+if (( log_lines > (keep_lines + keep_summaries) * 2 )); then
+    keep=$(
+        head -n "$((log_lines - keep_lines))" /var/log/piaware/current | { grep -P "$FA_SUMMARY_REGEX" || true; } | tail -n "$keep_summaries"
+        tail -n "$keep_lines" /var/log/piaware/current
+    )
     truncate -s 0 /var/log/piaware/current
     cat >> /var/log/piaware/current <<< "$keep"
 fi

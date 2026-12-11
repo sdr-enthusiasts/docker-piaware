@@ -4,6 +4,9 @@
 # Exit abnormally for any error
 set -eo pipefail
 
+# shellcheck disable=SC1091
+source /scripts/healthcheck-common
+
 # Set default exit code
 EXITCODE=0
 
@@ -15,23 +18,56 @@ FA_SERVER_PORT=$(piaware-config -show adept-serverport)
 
 # Define function to return number msgs sent to FA from a process for a given time
 function check_logs_for_msgs_sent_to_fa () {
-    # $1 = sending process (eg: dump1090, socat, dump978-fa)
-    # $2 = number of output lines to consider (every line represents 5 minutes, so 12 would be an hour)
+    # $1 = sending process as piaware logs it, a PCRE fragment (eg: dump1090, dump978, a UAT port)
+    # $2 = number of minutes to consider (piaware logs a summary every 5 minutes)
     # ------
-    REGEX_FA_MSGS_SENT_PAST_5MIN="^\[+(?'date2'\d{4}-\d{1,2}-\d{1,2})\s+(?'time2'\d{1,2}:\d{1,2}:[\d\.]+)\]\[piaware\]\s+\d+ msgs recv'd from [^(]*$1[^(]*\(\K(?'msgslast5m'\d+) in last 5m\);\s+\d+ msgs sent to FlightAware\s*$"
-    # Matches piaware's first cumulative summary (no "(N in last 5m)" delta).
-    REGEX_FA_MSGS_SENT_CUMULATIVE="^\[+(?'date2'\d{4}-\d{1,2}-\d{1,2})\s+(?'time2'\d{1,2}:\d{1,2}:[\d\.]+)\]\[piaware\]\s+\K\d+(?= msgs recv'd from [^(]*$1[^(]*;\s+\d+ msgs sent to FlightAware\s*$)"
-    if [[ "$IN_GRACE_PERIOD" == "true" ]]; then
-        REGEX_TO_USE="$REGEX_FA_MSGS_SENT_CUMULATIVE"
+    local intervals=$((($2 + 4) / 5))
+    # Look back over the summaries of all feeds, so the window still moves on if this feed's
+    # summaries stop matching
+    local summaries=$((intervals * FA_SUMMARIES_PER_5MIN))
+    # "N msgs recv'd from X (M in last 5m); ..." where M is the count since the previous summary
+    local regex_since_last="^\[[^]]+\]\[piaware\]\s+\d+ msgs recv'd from [^(]*$1[^(]*\(\K\d+(?= in last \d+m\);\s+\d+ msgs sent to FlightAware\s*$)"
+    # piaware's first summary after it starts has no "(M in last 5m)", only the count so far,
+    # which the following summaries don't include
+    local regex_first="^\[[^]]+\]\[piaware\]\s+\K\d+(?= msgs recv'd from [^(]*$1[^(]*;\s+\d+ msgs sent to FlightAware\s*$)"
+    { grep -P "$FA_SUMMARY_REGEX" /var/log/piaware/current 2>/dev/null || true; } | tail -n "$summaries" |
+        { grep -oP "$regex_since_last|$regex_first" || true; } | awk '{ total += $1 } END { print total + 0 }'
+}
+
+# Docker's start period (HEALTHCHECK --start-period in the Dockerfile): failures
+# don't count until it is over or a check has passed
+START_PERIOD_MINUTES=120
+# Minutes since the container started, from the start time of PID 1, as the wall
+# clock can jump at boot on hosts without an RTC
+CONTAINER_UPTIME_MINUTES=$(awk -v hz="$(getconf CLK_TCK)" 'NR == FNR { up = $1; next } { sub(/.*\) /, ""); print int((up - $20 / hz) / 60) }' /proc/uptime /proc/1/stat 2>/dev/null || true)
+
+# Define function to check whether a container could have gone without msgs for
+# the whole no-message window. Its log is lost when it restarts (/var/log is a
+# tmpfs), so after the start period it gets the rest of the window to see some.
+# Not used during the start period, so that "healthy" still means data is flowing.
+function too_early_for_no_msgs () {
+    # $1 = no-message window in minutes
+    # ------
+    [[ "$CONTAINER_UPTIME_MINUTES" =~ ^[0-9]+$ ]] &&
+        ((CONTAINER_UPTIME_MINUTES >= START_PERIOD_MINUTES && CONTAINER_UPTIME_MINUTES < $1))
+}
+
+# Define function to check that msgs from a process were sent to FA within the no-message window
+function check_msgs_sent_to_fa () {
+    # $1 = name to report (eg: dump1090, dump978)
+    # $2 = sending process as piaware logs it, see check_logs_for_msgs_sent_to_fa
+    # $3 = no-message window in minutes
+    # ------
+    local msgs_sent
+    msgs_sent=$(check_logs_for_msgs_sent_to_fa "$2" "$3")
+    if [[ "$msgs_sent" -gt 0 ]]; then
+        echo "$msgs_sent $1 messages sent in past $3 minutes, OK."
+    elif too_early_for_no_msgs "$3"; then
+        echo "0 $1 messages sent since the container started $CONTAINER_UPTIME_MINUTES minutes ago, OK until it has been up for $3 minutes."
     else
-        REGEX_TO_USE="$REGEX_FA_MSGS_SENT_PAST_5MIN"
+        echo "$msgs_sent $1 messages sent in past $3 minutes, NOT OK."
+        EXITCODE=1
     fi
-    NUM_MSGS_RECEIVED=$(tail -$(($2 * 10)) /var/log/piaware/current | grep -oP "$REGEX_TO_USE" | tail "-$2" | tr -s " " | cut -d " " -f 1)
-    TOTAL_MSGS_RECEIVED=0
-    for NUM_MSGS in $NUM_MSGS_RECEIVED; do
-        TOTAL_MSGS_RECEIVED=$((TOTAL_MSGS_RECEIVED + NUM_MSGS))
-    done
-    echo "$TOTAL_MSGS_RECEIVED"
 }
 
 # Make sure there is an established connection to flightaware
@@ -57,24 +93,6 @@ else
     echo "Connected to Flightaware, OK."
 fi
 
-# Startup grace period: piaware's first summary is cumulative-only (no 5m
-# delta), so use the cumulative regex until the second summary appears.
-GRACE_PERIOD_SECONDS=360  # 6 minutes — covers the gap until the 2nd summary
-IN_GRACE_PERIOD=false
-FIRST_LOG_LINE=$(head -1 /var/log/piaware/current 2>/dev/null || true)
-if [[ -n "$FIRST_LOG_LINE" ]]; then
-    FIRST_LOG_TS="${FIRST_LOG_LINE#\[}"
-    FIRST_LOG_TS="${FIRST_LOG_TS%%\]*}"
-    FIRST_LOG_TS="${FIRST_LOG_TS%.*}"
-    FIRST_LOG_EPOCH=$(date -d "$FIRST_LOG_TS" +%s 2>/dev/null || true)
-    if [[ -n "$FIRST_LOG_EPOCH" ]]; then
-        NOW_EPOCH=$(date +%s)
-        if (( NOW_EPOCH - FIRST_LOG_EPOCH < GRACE_PERIOD_SECONDS )); then
-            IN_GRACE_PERIOD=true
-        fi
-    fi
-fi
-
 # Make sure 1090MHz data is being sent to flightaware
 if [[ -n "$BEASTHOST" || "$RECEIVER_TYPE" == "rtlsdr" ]]; then
     # look for log messages from dump1090
@@ -86,34 +104,16 @@ if [[ -n "$BEASTHOST" || "$RECEIVER_TYPE" == "rtlsdr" ]]; then
     if [[ -n "$BEASTHOST" ]]; then
         FA_1090_SOURCE="(?:dump1090|ADS-B data program at \\Q${BEASTHOST}/${BEASTPORT:-30005}\\E(?![0-9]))"
     fi
-    FA_DUMP1090_MSGS_SENT_PAST_HOUR=$(check_logs_for_msgs_sent_to_fa "$FA_1090_SOURCE" 12)
-    if [[ "$FA_DUMP1090_MSGS_SENT_PAST_HOUR" -gt 0 ]]; then
-        echo "$FA_DUMP1090_MSGS_SENT_PAST_HOUR dump1090 messages sent in past hour, OK."
-    else
-        echo "$FA_DUMP1090_MSGS_SENT_PAST_HOUR dump1090 messages sent in past hour, NOT OK."
-        EXITCODE=1
-    fi
+    check_msgs_sent_to_fa dump1090 "$FA_1090_SOURCE" "$NO_MSG_TIMEOUT_1090"
 fi
 
 # Make sure 978MHz data is being sent to flightaware
 if [[ -n "$UAT_RECEIVER_HOST" ]]; then
     # look for log messages from UAT_RECEIVER_HOST/UAT_RECEIVER_PORT
-    FA_DUMP978_MSGS_SENT_PAST_HOUR=$(check_logs_for_msgs_sent_to_fa "ADS-B data program at \\Q${UAT_RECEIVER_HOST}/${UAT_RECEIVER_PORT:-30978}\\E(?![0-9])" 24)
-    if [[ "$FA_DUMP978_MSGS_SENT_PAST_HOUR" -gt 0 ]]; then
-        echo "$FA_DUMP978_MSGS_SENT_PAST_HOUR dump978 messages sent in past 2 hours, OK."
-    else
-        echo "$FA_DUMP978_MSGS_SENT_PAST_HOUR dump978 messages sent in past 2 hours, NOT OK."
-        EXITCODE=1
-    fi
+    check_msgs_sent_to_fa dump978 "ADS-B data program at \\Q${UAT_RECEIVER_HOST}/${UAT_RECEIVER_PORT:-30978}\\E(?![0-9])" "$NO_MSG_TIMEOUT_978"
 elif [[ "$UAT_RECEIVER_TYPE" == "rtlsdr" ]]; then
-    # look for log messages from dump978-fa
-    FA_DUMP1090_MSGS_SENT_PAST_HOUR=$(check_logs_for_msgs_sent_to_fa dump978-fa 24)
-    if [[ "$FA_DUMP978_MSGS_SENT_PAST_HOUR" -gt 0 ]]; then
-        echo "$FA_DUMP978_MSGS_SENT_PAST_HOUR dump978 messages sent in past 2 hours, OK."
-    else
-        echo "$FA_DUMP978_MSGS_SENT_PAST_HOUR dump978 messages sent in past 2 hours, NOT OK."
-        EXITCODE=1
-    fi
+    # look for log messages from dump978 (dump978-fa once piaware has identified the process)
+    check_msgs_sent_to_fa dump978 dump978 "$NO_MSG_TIMEOUT_978"
 fi
 
 # Make sure web server listening on port 80

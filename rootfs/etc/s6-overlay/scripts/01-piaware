@@ -2,6 +2,7 @@
 # shellcheck shell=bash disable=SC1091,2154
 
 source /scripts/common
+source /scripts/healthcheck-common
 
 # Remove existing piaware config
 rm /etc/piaware.conf > /dev/null 2>&1 || true
@@ -16,6 +17,9 @@ function piaware-config() {
 EXITCODE=0
 if [[ -n "${USERNAME}" ]]; then
   echo "WARNING: USERNAME environment variable is DEPRECATED and does nothing"
+fi
+if [[ -n "${NO_MSG_TIMEOUT_WARNING}" ]]; then
+  echo "WARNING: ${NO_MSG_TIMEOUT_WARNING}"
 fi
 if [[ -n "${PASSWORD}" ]]; then
   echo "WARNING: PASSWORD environment variable is DEPRECATED and does nothing"
