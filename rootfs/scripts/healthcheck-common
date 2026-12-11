@@ -33,3 +33,12 @@ if [[ -n "$HEALTHCHECK_NO_MSG_TIMEOUT" ]]; then
         unset no_msg_timeout
     fi
 fi
+
+# piaware logs a summary of each feed every 5 minutes:
+# "N msgs recv'd from <feed> (M in last 5m); N msgs sent to FlightAware"
+FA_SUMMARY_REGEX="^\[[^]]+\]\[piaware\]\s+\d+ msgs recv'd from .*;\s+\d+ msgs sent to FlightAware\s*$"
+# Summaries per 5 minutes: always one for 1090MHz, plus one for 978MHz if configured (see 01-piaware)
+FA_SUMMARIES_PER_5MIN=1
+if [[ -n "$UAT_RECEIVER_HOST" || "$UAT_RECEIVER_TYPE" == "rtlsdr" ]]; then
+    FA_SUMMARIES_PER_5MIN=2
+fi

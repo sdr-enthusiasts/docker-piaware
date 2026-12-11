@@ -21,14 +21,17 @@ function check_logs_for_msgs_sent_to_fa () {
     # $1 = sending process as piaware logs it, a PCRE fragment (eg: dump1090, dump978, a UAT port)
     # $2 = number of minutes to consider (piaware logs a summary every 5 minutes)
     # ------
-    local summaries=$((($2 + 4) / 5))
+    local intervals=$((($2 + 4) / 5))
+    # Look back over the summaries of all feeds, so the window still moves on if this feed's
+    # summaries stop matching
+    local summaries=$((intervals * FA_SUMMARIES_PER_5MIN))
     # "N msgs recv'd from X (M in last 5m); ..." where M is the count since the previous summary
     local regex_since_last="^\[[^]]+\]\[piaware\]\s+\d+ msgs recv'd from [^(]*$1[^(]*\(\K\d+(?= in last \d+m\);\s+\d+ msgs sent to FlightAware\s*$)"
     # piaware's first summary after it starts has no "(M in last 5m)", only the count so far,
     # which the following summaries don't include
     local regex_first="^\[[^]]+\]\[piaware\]\s+\K\d+(?= msgs recv'd from [^(]*$1[^(]*;\s+\d+ msgs sent to FlightAware\s*$)"
-    { grep -oP "$regex_since_last|$regex_first" /var/log/piaware/current 2>/dev/null || true; } |
-        tail -n "$summaries" | awk '{ total += $1 } END { print total + 0 }'
+    { grep -P "$FA_SUMMARY_REGEX" /var/log/piaware/current 2>/dev/null || true; } | tail -n "$summaries" |
+        { grep -oP "$regex_since_last|$regex_first" || true; } | awk '{ total += $1 } END { print total + 0 }'
 }
 
 # Docker's start period (HEALTHCHECK --start-period in the Dockerfile): failures
