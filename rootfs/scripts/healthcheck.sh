@@ -78,14 +78,13 @@ fi
 # Make sure 1090MHz data is being sent to flightaware
 if [[ -n "$BEASTHOST" || "$RECEIVER_TYPE" == "rtlsdr" ]]; then
     # look for log messages from dump1090
-    # With PIAWARE_MINIMAL, piaware reads BEASTHOST directly (receiver-type "other", see 01-piaware)
-    # and its summaries say "msgs recv'd from the ADS-B data program at host/port" instead.
-    # Same values as chk_enabled in /scripts/common, which this script doesn't source.
+    # With BEASTHOST, piaware describes the feed as "the ADS-B data program at host/port" until it
+    # sees a local program listening on port 30005 (dump1090 in relay mode), which with
+    # PIAWARE_MINIMAL (receiver-type "other", see 01-piaware) it never does.
+    # Match the whole host/port: a UAT_RECEIVER_HOST feed is described the same way.
     FA_1090_SOURCE="dump1090"
     if [[ -n "$BEASTHOST" ]]; then
-        case "${PIAWARE_MINIMAL,,}" in
-            1 | true | on | enabled | enable | yes | y | ok | always | set) FA_1090_SOURCE="ADS-B data program" ;;
-        esac
+        FA_1090_SOURCE="(?:dump1090|ADS-B data program at \\Q${BEASTHOST}/${BEASTPORT:-30005}\\E(?![0-9]))"
     fi
     FA_DUMP1090_MSGS_SENT_PAST_HOUR=$(check_logs_for_msgs_sent_to_fa "$FA_1090_SOURCE" 12)
     if [[ "$FA_DUMP1090_MSGS_SENT_PAST_HOUR" -gt 0 ]]; then
@@ -98,8 +97,8 @@ fi
 
 # Make sure 978MHz data is being sent to flightaware
 if [[ -n "$UAT_RECEIVER_HOST" ]]; then
-    # look for log messages from UAT_RECEIVER_PORT
-    FA_DUMP978_MSGS_SENT_PAST_HOUR=$(check_logs_for_msgs_sent_to_fa "${UAT_RECEIVER_PORT:-30978}" 24)
+    # look for log messages from UAT_RECEIVER_HOST/UAT_RECEIVER_PORT
+    FA_DUMP978_MSGS_SENT_PAST_HOUR=$(check_logs_for_msgs_sent_to_fa "ADS-B data program at \\Q${UAT_RECEIVER_HOST}/${UAT_RECEIVER_PORT:-30978}\\E(?![0-9])" 24)
     if [[ "$FA_DUMP978_MSGS_SENT_PAST_HOUR" -gt 0 ]]; then
         echo "$FA_DUMP978_MSGS_SENT_PAST_HOUR dump978 messages sent in past 2 hours, OK."
     else
